@@ -57,6 +57,114 @@ This document explains the data formatting and cleaning decisions implemented by
 - Allowed values: 'A', 'B', 'C', 'D' (case-insensitive)
 - Missing/invalid handling: Normalize to upper-case; if not one of A..D or if NULL/empty, set to 'Unknown'.
 
+## Step-by-Step Data Cleaning Procedure
+
+The following procedure is implemented in `sql/02_data_cleaning.sql` and details the specific cleaning operations performed on each column:
+
+### Step 1: Product Type Cleaning
+```sql
+CASE
+WHEN product_type IS NULL OR product_type::TEXT = '' OR product_type::TEXT = ' ' OR product_type::TEXT = '-'
+	OR LOWER(product_type) NOT IN ('produce', 'meat', 'dairy', 'bakery', 'snacks')
+THEN 'Unknown'
+ELSE product_type::TEXT
+END AS product_type
+```
+- **Checks for**: NULL values, empty strings, single spaces, dashes, and invalid categories
+- **Valid values**: 'produce', 'meat', 'dairy', 'bakery', 'snacks'
+- **Invalid handling**: Replace with 'Unknown'
+
+### Step 2: Brand Cleaning
+```sql
+CASE
+WHEN brand IS NULL OR brand::TEXT = '' OR brand::TEXT = ' ' OR brand::TEXT = '-'
+THEN 'Unknown'
+ELSE brand::TEXT
+END AS brand
+```
+- **Checks for**: NULL values, empty strings, single spaces, dashes
+- **Invalid handling**: Replace with 'Unknown'
+
+### Step 3: Weight Cleaning
+```sql
+CASE
+  WHEN weight IS NULL OR TRIM(weight) = '' OR TRIM(weight) = '-'
+    THEN (
+      SELECT PERCENTILE_CONT(0.5) WITHIN GROUP 
+		(ORDER BY CAST(regexp_replace(weight, '[^0-9.]', '', 'g') AS DECIMAL(10,2)))
+      FROM products
+      WHERE weight IS NOT NULL 
+        AND TRIM(weight) <> '' 
+        AND TRIM(weight) <> '-'
+    )
+  ELSE CAST(regexp_replace(weight, '[^0-9.]', '', 'g') AS DECIMAL(10,2))
+END AS weight
+```
+- **Checks for**: NULL values, empty strings, dashes
+- **Data extraction**: Uses regex `[^0-9.]` to remove all non-numeric characters except decimal point
+- **Missing handling**: Replace with overall dataset median weight
+- **Format**: Cast to DECIMAL(10,2) with 2 decimal places
+
+### Step 4: Price Cleaning
+```sql
+CASE
+  WHEN price IS NULL OR TRIM(price::TEXT) = '' OR TRIM(price::TEXT) = '-'
+    THEN (
+      SELECT PERCENTILE_CONT(0.5) WITHIN GROUP 
+		(ORDER BY CAST(regexp_replace(price::TEXT, '[^0-9.]', '', 'g') AS DECIMAL(10,2)))
+      FROM products
+      WHERE price IS NOT NULL 
+        AND TRIM(price::TEXT) <> '' 
+        AND TRIM(price::TEXT) <> '-'
+    )
+  ELSE CAST(regexp_replace(price::TEXT, '[^0-9.]', '', 'g') AS DECIMAL(10,2))
+END AS price
+```
+- **Checks for**: NULL values, empty strings, dashes
+- **Data extraction**: Uses regex `[^0-9.]` to remove currency symbols and non-numeric characters
+- **Missing handling**: Replace with overall dataset median price
+- **Format**: Cast to DECIMAL(10,2) with 2 decimal places
+
+### Step 5: Average Units Sold Cleaning
+```sql
+CASE
+WHEN average_units_sold IS NULL OR average_units_sold::TEXT = '' OR average_units_sold::TEXT = '-'
+THEN 0
+ELSE ROUND(average_units_sold, 0)::INTEGER
+END AS average_units_sold
+```
+- **Checks for**: NULL values, empty strings, dashes
+- **Missing handling**: Replace with 0
+- **Format**: Round to nearest integer and cast to INTEGER
+
+### Step 6: Year Added Cleaning
+```sql
+CASE
+  WHEN year_added IS NULL 
+    OR TRIM(year_added::TEXT) = '' 
+    OR TRIM(year_added::TEXT) = '-' 
+  THEN 2022
+  ELSE CAST(year_added AS INTEGER)
+END AS year_added
+```
+- **Checks for**: NULL values, empty strings, dashes
+- **Missing handling**: Replace with default year 2022
+- **Format**: Cast to INTEGER
+
+### Step 7: Stock Location Cleaning
+```sql
+CASE
+WHEN LOWER(stock_location) NOT IN ('a','b','c','d') OR stock_location IS NULL 
+	OR product_type::TEXT = '' OR product_type::TEXT = '-'
+THEN 'Unknown'
+ELSE UPPER(stock_location)::TEXT
+END AS stock_location
+```
+- **Checks for**: NULL values, invalid locations, empty strings, dashes
+- **Valid values**: 'A', 'B', 'C', 'D' (case-insensitive)
+- **Invalid handling**: Replace with 'Unknown'
+- **Format**: Convert to uppercase
+
 ## Implementation notes and reasoning (priority order)
 1. Use medians for numeric imputation
 - Rationale: Medians are robust to outliers and maintain central tendency without inflating variance. The SQL uses `PERCENTILE_CONT(0.5)` computed over the `products` table to produce deterministic median values for imputation.
